@@ -1,0 +1,50 @@
+# =============================================================
+# Stage 1 — Python + torch deps (only rebuilds when pip list changes)
+# =============================================================
+FROM python:3.11-slim AS python-deps
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=0 \
+    PIP_CACHE_DIR=/root/.cache/pip \
+    PYTHONPATH=/app:/app/ml
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    curl build-essential libgomp1 \
+    && rm -rf /var/lib/apt/lists/*
+
+# Use cache mount — torch (~800MB) is downloaded once, then reused from disk cache.
+# This layer only re-runs if the pip install command itself changes.
+RUN --mount=type=cache,target=/root/.cache/pip \
+    pip install --upgrade pip && \
+    pip install \
+    --extra-index-url https://download.pytorch.org/whl/cpu \
+    "fastapi==0.115.0" \
+    "uvicorn[standard]==0.30.6" \
+    "torch==2.4.1+cpu" \
+    "torch-geometric==2.5.3" \
+    "numpy==1.26.4" \
+    "networkx==3.3" \
+    "pydantic==2.9.2"
+
+# =============================================================
+# Stage 2 — runtime (only ML code, deps never re-downloaded)
+# =============================================================
+FROM python-deps AS runtime
+
+RUN useradd -m -u 1000 -s /bin/bash app && \
+    mkdir -p /app /app/checkpoints && \
+    chown -R app:app /app
+
+USER app
+WORKDIR /app
+
+# Copy ML code — changing gnn.py / server.py never triggers pip
+COPY --chown=app:app ml/ /app/ml/
+
+EXPOSE 8001
+HEALTHCHECK --interval=30s --timeout=10s --start-period=60s --retries=3 \
+    CMD curl -f http://localhost:8001/health || exit 1
+
+WORKDIR /app/ml
+CMD ["uvicorn", "server:app", "--host", "0.0.0.0", "--port", "8001"]

@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 36,
+  "title": "IaC Drift Dashboard",
+  "panels": [
+    {"title": "Drift Events", "type": "timeseries", "targets": [{"expr": "sum by (severity) (drift_events_total)"}]},
+    {"title": "Compliance Score", "type": "stat", "targets": [{"expr": "avg(compliance_score)"}]},
+    {"title": "API Latency p95", "type": "timeseries", "targets": [{"expr": "histogram_quantile(0.95, rate(http_request_duration_seconds_bucket[5m]))"}]}
+  ]
+}

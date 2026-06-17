@@ -1,0 +1,85 @@
+# =============================================================
+# Stage 1 — system-deps + heavy binaries (almost never changes)
+# =============================================================
+FROM python:3.11-slim AS system-deps
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=0 \
+    PIP_CACHE_DIR=/root/.cache/pip
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    curl wget git unzip build-essential libpq-dev libssl-dev libffi-dev \
+    postgresql-client ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
+# Terraform binary — pinned so this layer is always cached
+RUN ARCH=$(dpkg --print-architecture) && \
+    if [ "$ARCH" = "amd64" ]; then TF_ARCH=amd64; else TF_ARCH=arm64; fi && \
+    wget -q "https://releases.hashicorp.com/terraform/1.9.5/terraform_1.9.5_linux_${TF_ARCH}.zip" -O /tmp/tf.zip && \
+    unzip -q /tmp/tf.zip -d /usr/local/bin/ && rm /tmp/tf.zip && chmod +x /usr/local/bin/terraform
+
+# Terraformer binary — pinned
+RUN ARCH=$(uname -m) && \
+    if [ "$ARCH" = "x86_64" ]; then TFARCH=amd64; else TFARCH=arm64; fi && \
+    wget -q "https://github.com/GoogleCloudPlatform/terraformer/releases/download/0.8.24/terraformer-all-linux-${TFARCH}" \
+        -O /usr/local/bin/terraformer && \
+    chmod +x /usr/local/bin/terraformer
+
+# OPA binary — used as a local fallback by policy_service.py when the opa server is unreachable
+RUN ARCH=$(dpkg --print-architecture) && \
+    if [ "$ARCH" = "amd64" ]; then OPA_ARCH=amd64; else OPA_ARCH=arm64; fi && \
+    wget -q "https://openpolicyagent.org/downloads/latest/opa_linux_${OPA_ARCH}_static" -O /usr/local/bin/opa && \
+    chmod +x /usr/local/bin/opa
+
+# Infracost binary
+RUN curl -sSL https://raw.githubusercontent.com/infracost/infracost/master/scripts/install.sh | sh
+
+# =============================================================
+# Stage 2 — Python dependencies (only rebuilds when pyproject.toml changes)
+# =============================================================
+FROM system-deps AS python-deps
+
+# Copy ONLY the dependency manifest — not the code.
+# Docker caches this layer until pyproject.toml changes.
+WORKDIR /app
+COPY pyproject.toml ./
+
+# Use pip cache mount so repeated builds reuse the download cache on disk.
+# --mount=type=cache keeps the cache between builds without baking it into the image.
+RUN --mount=type=cache,target=/root/.cache/pip \
+    pip install --upgrade pip && \
+    pip install \
+      --extra-index-url https://download.pytorch.org/whl/cpu \
+      "torch==2.4.1+cpu" \
+      "torch-geometric==2.5.3" && \
+    pip install prowler==4.6.1 && \
+    pip install -e ".[dev]" || pip install -e .
+
+
+# =============================================================
+# Stage 3 — runtime (only code, no deps re-download ever)
+# =============================================================
+FROM python-deps AS runtime
+
+RUN useradd -m -u 1000 -s /bin/bash app && \
+    mkdir -p /app /data/scans /policies /compliancerules /app/checkpoints /tmp/prometheus && \
+    chown -R app:app /app /data /policies /compliancerules /app/checkpoints /tmp/prometheus
+
+WORKDIR /app
+
+# Copy application code — changing these never re-runs pip
+COPY backend/ /app/
+COPY ml/ /app/ml/
+COPY policies/ /policies/
+COPY compliancerules/ /compliancerules/
+COPY scripts/ /app/scripts/
+RUN chown -R app:app /app /data /policies /compliancerules
+
+USER app
+
+EXPOSE 8000
+HEALTHCHECK --interval=30s --timeout=10s --start-period=60s --retries=5 \
+    CMD curl -f http://localhost:8000/health || exit 1
+
+CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000"]

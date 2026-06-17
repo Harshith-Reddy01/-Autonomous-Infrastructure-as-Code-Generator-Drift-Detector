@@ -1,0 +1,62 @@
+# Version control
+.git
+.gitignore
+.github
+
+# Python artifacts
+__pycache__
+*.pyc
+*.pyo
+*.pyd
+.Python
+*.egg-info
+.eggs
+dist
+build
+.venv
+venv
+env
+
+# Node / frontend build artifacts
+frontend/node_modules
+frontend/.next
+frontend/.turbo
+node_modules
+
+# Dev / test files
+*.test.ts
+*.spec.ts
+tests/
+.pytest_cache
+.mypy_cache
+.ruff_cache
+htmlcov
+.coverage
+
+# Local secrets / env
+.env
+.env.*
+!.env.example
+secrets/
+
+# Large data / model files (mounted as volumes instead)
+ml/synthetic_data
+ml/checkpoints/*.pt
+data/
+
+# Docker itself
+Dockerfile*
+docker-compose*.yml
+
+# Editor / OS
+.DS_Store
+.idea
+.vscode
+*.swp
+*.swo
+Thumbs.db
+
+# Docs
+README.md
+*.md
+docs/

@@ -1,0 +1,53 @@
+groups:
+  - name: iac-drift-alerts
+    interval: 30s
+    rules:
+      - alert: SecurityDriftDetected
+        expr: increase(drift_events_total{severity="security"}[5m]) > 0
+        for: 1m
+        labels:
+          severity: critical
+          category: security
+        annotations:
+          summary: "Security drift detected"
+          description: "{{ $value }} security drift events detected in last 5 minutes"
+
+      - alert: ComplianceScoreLow
+        expr: compliance_score < 70
+        for: 5m
+        labels:
+          severity: critical
+          category: compliance
+        annotations:
+          summary: "Compliance score below threshold"
+          description: "Compliance score is {{ $value }}% (threshold: 70%)"
+
+      - alert: ScanFailureRate
+        expr: rate(infrastructure_scans_total{status="failed"}[1h]) > 0.3
+        for: 10m
+        labels:
+          severity: warning
+          category: reliability
+        annotations:
+          summary: "High scan failure rate"
+          description: "Scan failure rate is {{ $value | humanizePercentage }}"
+
+      - alert: GNNLowConfidence
+        expr: histogram_quantile(0.5, rate(gnn_prediction_confidence_bucket[10m])) < 0.4
+        for: 5m
+        labels:
+          severity: warning
+          category: ml
+        annotations:
+          summary: "GNN model confidence degraded"
+          description: "Median GNN confidence is {{ $value }}"
+
+      - alert: HighAPILatency
+        expr: histogram_quantile(0.95, rate(http_request_duration_seconds_bucket[5m])) > 2
+        for: 5m
+        labels:
+          severity: warning
+          category: performance
+        annotations:
+          summary: "API p95 latency high"
+          description: "p95 latency is {{ $value }}s"

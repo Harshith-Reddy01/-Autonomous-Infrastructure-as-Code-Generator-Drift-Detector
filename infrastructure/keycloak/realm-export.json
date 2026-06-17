@@ -1,0 +1,9 @@
+{
+  "realm": "iac-drift",
+  "enabled": true,
+  "accessTokenLifespan": 3600,
+  "users": [
+    {"username": "admin", "email": "admin@iac.local", "enabled": true, "credentials": [{"type": "password", "value": "admin"}]},
+    {"username": "viewer", "email": "viewer@iac.local", "enabled": true, "credentials": [{"type": "password", "value": "viewer"}]}
+  ]
+}

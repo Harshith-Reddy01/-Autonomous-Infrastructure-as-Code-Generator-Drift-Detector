@@ -1,0 +1,347 @@
+version: "3.9"
+ 
+x-common-env: &common-env
+  APP_ENV: ${APP_ENV:-development}
+  LOG_LEVEL: ${LOG_LEVEL:-INFO}
+  DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+  REDIS_URL: redis://redis:6379/0
+  CELERY_BROKER_URL: redis://redis:6379/0
+  CELERY_RESULT_BACKEND: redis://redis:6379/1
+  POSTGRES_HOST: postgres
+  POSTGRES_PORT: 5432
+  POSTGRES_USER: ${POSTGRES_USER:-iac}
+  POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-iac_dev_password_change_in_prod}
+  POSTGRES_DB: ${POSTGRES_DB:-iac_drift}
+  REDIS_HOST: redis
+  REDIS_PORT: 6379
+  OIDC_ISSUER: ${OIDC_ISSUER:-http://keycloak:8080/realms/iac-drift}
+  OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-iac-drift-frontend}
+  OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-change-me}
+  OPA_URL: ${OPA_URL:-http://opa:8181}
+  COMPLIANCE_RULES_PATH: ${COMPLIANCE_RULES_PATH:-/compliancerules/cis_controls_full.json}
+  OLLAMA_URL: ${OLLAMA_URL:-http://ollama:11434}
+  GNN_INFERENCE_URL: ${GNN_INFERENCE_URL:-http://gnn-inference:8001}
+  SECRET_KEY: ${SECRET_KEY:-change-me}
+  JWT_SECRET: ${JWT_SECRET:-change-me-jwt-secret}
+  AWS_ENABLED: ${AWS_ENABLED:-false}
+  AWS_REGIONS: ${AWS_REGIONS:-us-east-1}
+  AWS_ACCOUNTS: ${AWS_ACCOUNTS:-}
+  AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
+  AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
+  GCP_ENABLED: ${GCP_ENABLED:-false}
+  GCP_PROJECTS: ${GCP_PROJECTS:-}
+  GCP_SA_KEY_PATH: ${GCP_SA_KEY_PATH:-}
+  GOOGLE_APPLICATION_CREDENTIALS: ${GCP_SA_KEY_PATH:-}
+  AZURE_ENABLED: ${AZURE_ENABLED:-false}
+  AZURE_SUBSCRIPTIONS: ${AZURE_SUBSCRIPTIONS:-}
+  AZURE_TENANT_ID: ${AZURE_TENANT_ID:-}
+  AZURE_CLIENT_ID: ${AZURE_CLIENT_ID:-}
+  AZURE_CLIENT_SECRET: ${AZURE_CLIENT_SECRET:-}
+  LLM_BACKEND: ${LLM_BACKEND:-ollama}
+  GROQ_API_KEY: ${GROQ_API_KEY:-}
+  CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000}
+  DRIFT_INTERVAL_MINUTES: ${DRIFT_INTERVAL_MINUTES:-5}
+  DRIFT_INCREMENTAL: ${DRIFT_INCREMENTAL:-true}
+  OTEL_SERVICE_NAME: iac-drift-detector
+ 
+services:
+  postgres:
+    image: postgres:15-alpine
+    container_name: iac-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-iac}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-iac_dev_password_change_in_prod}
+      POSTGRES_DB: ${POSTGRES_DB:-iac_drift}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./backend/migrations.sql:/docker-entrypoint-initdb.d/migrations.sql:ro
+    ports: ["5432:5432"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-iac} -d ${POSTGRES_DB:-iac_drift}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks: [iac-net]
+ 
+  redis:
+    image: redis:7-alpine
+    container_name: iac-redis
+    restart: unless-stopped
+    command: redis-server --appendonly yes --maxmemory 512mb --maxmemory-policy allkeys-lru
+    volumes: [redis_data:/data]
+    ports: ["6379:6379"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    networks: [iac-net]
+ 
+  postgres-exporter:
+    image: prometheuscommunity/postgres-exporter:v0.15.0
+    container_name: iac-postgres-exporter
+    restart: unless-stopped
+    environment:
+      DATA_SOURCE_NAME: "postgresql://${POSTGRES_USER:-iac}:${POSTGRES_PASSWORD:-iac_dev_password_change_in_prod}@postgres:5432/${POSTGRES_DB:-iac_drift}?sslmode=disable"
+    depends_on:
+      postgres: {condition: service_healthy}
+    networks: [iac-net]
+ 
+  redis-exporter:
+    image: oliver006/redis_exporter:v1.63.0
+    container_name: iac-redis-exporter
+    restart: unless-stopped
+    environment:
+      REDIS_ADDR: "redis://redis:6379"
+    depends_on:
+      redis: {condition: service_healthy}
+    networks: [iac-net]
+ 
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile.backend
+      cache_from:
+        - iac-drift-detector-api:latest
+    image: iac-drift-detector-api:latest
+    container_name: iac-api
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      <<: *common-env
+    volumes:
+      - ./backend:/app
+      - scan_data:/data/scans
+      - ./policies:/policies:ro
+      - ./compliancerules:/compliancerules:ro
+      - ./ml/checkpoints:/app/checkpoints:ro
+      - ${GCP_SA_KEY_PATH:-/dev/null}:/secrets/gcp-sa.json:ro
+    ports: ["8000:8000"]
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    command: uvicorn main:app --host 0.0.0.0 --port 8000 --reload
+    depends_on:
+      postgres: {condition: service_healthy}
+      redis: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+    networks: [iac-net]
+ 
+  worker:
+    image: iac-drift-detector-api:latest
+    container_name: iac-worker
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      <<: *common-env
+    volumes:
+      - ./backend:/app
+      - scan_data:/data/scans
+      - ./policies:/policies:ro
+      - ./compliancerules:/compliancerules:ro
+      - ./ml/checkpoints:/app/checkpoints:ro
+    command: celery -A tasks worker --loglevel=info --concurrency=4 -Q high_priority,default,low
+    depends_on:
+      postgres: {condition: service_healthy}
+      redis: {condition: service_healthy}
+    networks: [iac-net]
+ 
+  beat:
+    image: iac-drift-detector-api:latest
+    container_name: iac-beat
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      <<: *common-env
+    volumes:
+    - ./backend:/app
+    - ./ml/checkpoints:/app/checkpoints:ro
+    command: celery -A tasks beat --loglevel=info
+    depends_on:
+      redis: {condition: service_healthy}
+    networks: [iac-net]
+  gnn-inference:
+    build:
+      context: .
+      dockerfile: Dockerfile.gnn
+      cache_from:
+        - iac-drift-detector-gnn:latest
+    image: iac-drift-detector-gnn:latest
+    container_name: iac-gnn
+    restart: unless-stopped
+    environment:
+      GNN_MODEL_PATH: /app/checkpoints/gnn_v1.pt
+      GNN_DEVICE: ${GNN_DEVICE:-cpu}
+    volumes:
+      - ./ml/checkpoints:/app/checkpoints
+    ports: ["8001:8001"]
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8001/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+    networks: [iac-net]
+ 
+  ollama:
+    image: ollama/ollama:latest
+    container_name: iac-ollama
+    restart: unless-stopped
+    volumes: [ollama_data:/root/.ollama]
+    ports: ["11434:11434"]
+    entrypoint: ["/bin/bash", "-c"]
+    command:
+      - |
+        ollama serve &
+        SERVER_PID=$$!
+        for i in {1..30}; do curl -s http://localhost:11434/api/tags > /dev/null && break; sleep 2; done
+        ollama pull llama3:8b
+        wait $$SERVER_PID
+    networks: [iac-net]
+ 
+  opa:
+    image: openpolicyagent/opa:latest-debug
+    container_name: iac-opa
+    restart: unless-stopped
+    command: ["run", "--server", "--addr=0.0.0.0:8181", "--watch", "/policies"]
+    volumes: [./policies:/policies:ro]
+    ports: ["8181:8181"]
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "-q", "http://localhost:8181/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    networks: [iac-net]
+ 
+  localstack:
+    image: localstack/localstack:3.4
+    container_name: iac-localstack
+    restart: unless-stopped
+    environment:
+      SERVICES: ec2,vpc,iam,rds,s3,elb,lambda,eks,cloudtrail,sts
+      DEBUG: 0
+      DEFAULT_REGION: us-east-1
+      PERSISTENCE: 1
+    volumes: [localstack_data:/var/lib/localstack]
+    ports: ["4566:4566"]
+    networks: [iac-net]
+ 
+  keycloak:
+    image: quay.io/keycloak/keycloak:24.0
+    container_name: iac-keycloak
+    restart: unless-stopped
+    command: ["start-dev", "--import-realm"]
+    environment:
+      KEYCLOAK_ADMIN: admin
+      KEYCLOAK_ADMIN_PASSWORD: admin
+      KC_HEALTH_ENABLED: "true"
+    volumes:
+      - ./infrastructure/keycloak/realm-export.json:/opt/keycloak/data/import/realm.json:ro
+      - keycloak_data:/opt/keycloak/data
+    ports: ["8080:8080"]
+    networks: [iac-net]
+ 
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      target: dev                  # <-- ADDED: Tells Docker to stop at the 'dev' stage
+      cache_from:
+        - iac-drift-detector-frontend:latest
+    image: iac-drift-detector-frontend:latest
+    container_name: iac-frontend
+    restart: unless-stopped
+    environment:
+      NEXT_PUBLIC_API_URL: http://localhost:8000
+      NEXT_PUBLIC_KEYCLOAK_URL: http://localhost:8080
+      NEXT_PUBLIC_KEYCLOAK_REALM: iac-drift
+      NEXT_PUBLIC_KEYCLOAK_CLIENT_ID: iac-drift-frontend
+    volumes:
+      - ./frontend:/app            # Keeps your local code synced for hot-reloading
+      - /app/node_modules          # Protects the container's node_modules
+                                   # <-- REMOVED: - /app/.next
+    ports: ["3000:3000"]
+                                   # <-- REMOVED: command: npm run dev
+    depends_on: [api]
+    networks: [iac-net]
+ 
+  prometheus:
+    image: prom/prometheus:v2.51.0
+    container_name: iac-prometheus
+    restart: unless-stopped
+    volumes:
+      - ./deploy/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./deploy/alert-rules.yml:/etc/prometheus/alert-rules.yml:ro   # NEW
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.path=/prometheus"
+      - "--storage.tsdb.retention.time=15d"
+      - "--web.enable-lifecycle"
+    ports:
+      - "9090:9090"
+    networks: [iac-net]
+ 
+  alertmanager:
+    image: prom/alertmanager:v0.27.0
+    container_name: iac-alertmanager
+    restart: unless-stopped
+    volumes:
+      - ./deploy/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+    command:
+      - "--config.file=/etc/alertmanager/alertmanager.yml"
+      - "--storage.path=/alertmanager"
+    ports:
+      - "9093:9093"
+    networks: [iac-net]
+ 
+  grafana:
+    image: grafana/grafana:10.4.0
+    container_name: iac-grafana
+    restart: unless-stopped
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: admin
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./deploy/grafana-datasource.yaml:/etc/grafana/provisioning/datasources/prometheus.yaml:ro
+      - ./deploy/grafana-provider.yaml:/etc/grafana/provisioning/dashboards/provider.yaml:ro
+      - ./deploy/dashboards:/etc/grafana/dashboards:ro
+    ports: ["3001:3000"]
+    depends_on: [prometheus]
+    networks: [iac-net]
+ 
+    # NEW: Cloudflare Tunnel (Point 10 - opt-in via profile)
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    container_name: iac-cloudflared
+    restart: unless-stopped
+    profiles: ["tunnel"]  # Only starts with: docker compose --profile tunnel up
+    command: tunnel --no-autoupdate run --token ${CLOUDFLARE_TUNNEL_TOKEN}
+    environment:
+      - TUNNEL_TOKEN=${CLOUDFLARE_TUNNEL_TOKEN}
+    networks: [iac-net]
+    depends_on:
+      - frontend
+      - api
+  
+ 
+volumes:
+  postgres_data:
+  redis_data:
+  scan_data:
+  ollama_data:
+  localstack_data:
+  keycloak_data:
+  prometheus_data:
+  grafana_data:
+ 
+networks:
+  iac-net:
+    driver: bridge
+    name: iac-net
+ 

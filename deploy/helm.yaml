@@ -1,0 +1,148 @@
+# Multi-doc K8s Helm chart
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: iac-drift-config}
+data:
+  APP_ENV: "production"
+  AWS_ENABLED: "true"
+  GCP_ENABLED: "true"
+  AZURE_ENABLED: "true"
+  DRIFT_INTERVAL_MINUTES: "5"
+---
+apiVersion: v1
+kind: Secret
+metadata: {name: iac-drift-secret}
+type: Opaque
+stringData:
+  POSTGRES_USER: "iac"
+  POSTGRES_PASSWORD: "REPLACE_ME"
+  DATABASE_URL: "postgresql+asyncpg://iac:REPLACE_ME@postgres:5432/iac_drift"
+  REDIS_URL: "redis://redis:6379/0"
+  JWT_SECRET: "REPLACE_ME"
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: iac-drift-api, labels: {app: iac-drift, component: api}}
+spec:
+  replicas: 3
+  selector: {matchLabels: {app: iac-drift, component: api}}
+  template:
+    metadata: {labels: {app: iac-drift, component: api}, annotations: {prometheus.io/scrape: "true", prometheus.io/port: "8000"}}
+    spec:
+      containers:
+        - name: api
+          image: iac-drift-detector:latest
+          ports: [{containerPort: 8000}]
+          envFrom: [{configMapRef: {name: iac-drift-config}}, {secretRef: {name: iac-drift-secret}}]
+          livenessProbe: {httpGet: {path: /health, port: 8000}, initialDelaySeconds: 30}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: iac-drift-api}
+spec: {type: ClusterIP, ports: [{port: 8000, targetPort: 8000}], selector: {app: iac-drift, component: api}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: iac-drift-frontend, labels: {app: iac-drift, component: frontend}}
+spec:
+  replicas: 2
+  selector: {matchLabels: {app: iac-drift, component: frontend}}
+  template:
+    metadata: {labels: {app: iac-drift, component: frontend}}
+    spec:
+      containers:
+        - name: frontend
+          image: iac-drift-frontend:latest
+          ports: [{containerPort: 3000}]
+
+---
+# Worker Deployment
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: iac-drift-worker, labels: {app: iac-drift, component: worker}}
+spec:
+  replicas: 2
+  selector: {matchLabels: {app: iac-drift, component: worker}}
+  template:
+    metadata: {labels: {app: iac-drift, component: worker}}
+    spec:
+      containers:
+        - name: worker
+          image: iac-drift-detector:latest
+          command: ["celery", "-A", "tasks", "worker", "--loglevel=info", "--concurrency=4", "-Q", "high_priority,default,low"]
+          envFrom:
+            - {configMapRef: {name: iac-drift-config}}
+            - {secretRef: {name: iac-drift-secret}}
+          resources:
+            requests: {memory: "1Gi", cpu: "1000m"}
+            limits: {memory: "2Gi", cpu: "2000m"}
+---
+# Beat Deployment
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: iac-drift-beat, labels: {app: iac-drift, component: beat}}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: iac-drift, component: beat}}
+  template:
+    metadata: {labels: {app: iac-drift, component: beat}}
+    spec:
+      containers:
+        - name: beat
+          image: iac-drift-detector:latest
+          command: ["celery", "-A", "tasks", "beat", "--loglevel=info"]
+          envFrom:
+            - {configMapRef: {name: iac-drift-config}}
+            - {secretRef: {name: iac-drift-secret}}
+          resources:
+            requests: {memory: "256Mi", cpu: "200m"}
+            limits: {memory: "512Mi", cpu: "500m"}
+---
+# GNN Inference Deployment
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: iac-drift-gnn, labels: {app: iac-drift, component: gnn}}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: iac-drift, component: gnn}}
+  template:
+    metadata:
+      labels: {app: iac-drift, component: gnn}
+      annotations: {prometheus.io/scrape: "true", prometheus.io/port: "8001"}
+    spec:
+      containers:
+        - name: gnn
+          image: iac-drift-gnn:latest
+          ports: [{containerPort: 8001}]
+          env:
+            - {name: GNN_MODEL_PATH, value: /app/checkpoints/gnn_v1.pt}
+            - {name: GNN_DEVICE, value: "cpu"}
+          resources:
+            requests: {memory: "2Gi", cpu: "1000m"}
+            limits: {memory: "4Gi", cpu: "2000m"}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: iac-drift-gnn}
+spec:
+  type: ClusterIP
+  ports: [{port: 8001, targetPort: 8001, protocol: TCP, name: http}]
+  selector: {app: iac-drift, component: gnn}
+
+---
+apiVersion: v1
+kind: Service
+metadata: {name: iac-drift-frontend}
+spec: {type: ClusterIP, ports: [{port: 3000, targetPort: 3000}], selector: {app: iac-drift, component: frontend}}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata: {name: iac-drift-ingress, annotations: {cert-manager.io/cluster-issuer: "letsencrypt-prod"}}
+spec:
+  ingressClassName: nginx
+  rules:
+    - host: iac-drift.example.com
+      http:
+        paths:
+          - path: /api, pathType: Prefix, backend: {service: {name: iac-drift-api, port: {number: 8000}}}
+          - path: /, pathType: Prefix, backend: {service: {name: iac-drift-frontend, port: {number: 3000}}}
