@@ -106,10 +106,14 @@ async def _send_policy_webhook(violations: list[dict]) -> None:
 
 async def test_policy_locally(rego_content: str, input_data: dict) -> dict[str, Any]:
     """Test a Rego policy locally with opa eval."""
+    data_path = _rego_data_path(rego_content)
+    query = f"data.{data_path.replace('/', '.')}.deny"
+    policy_file = Path("/tmp/policy_test.rego")
     try:
+        policy_file.write_text(rego_content)
         process = subprocess.run(
-            ["opa", "eval", "--stdin-input", "--format=json", "--data", "/dev/stdin", "--input", "/dev/stdin"],
-            input=rego_content + "\n" + json.dumps(input_data),
+            ["opa", "eval", query, "--data", str(policy_file), "--stdin-input", "--format=json"],
+            input=json.dumps(input_data),
             capture_output=True,
             text=True,
             timeout=10,
@@ -136,6 +140,8 @@ async def test_policy_locally(rego_content: str, input_data: dict) -> dict[str, 
         return {"violations": [], "valid": False, "errors": ["OPA eval timed out"]}
     except Exception as e:
         return {"violations": [], "valid": False, "errors": [str(e)[:500]]}
+    finally:
+        policy_file.unlink(missing_ok=True)
 
 
 async def _test_policy_via_http(rego_content: str, input_data: dict) -> dict[str, Any]:

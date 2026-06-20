@@ -100,7 +100,7 @@ async def _get_drift_status_map(db: AsyncSession, resource_ids: list[UUID]) -> d
         subq, (DriftEvent.resource_id == subq.c.resource_id) & (DriftEvent.detected_at == subq.c.max_detected)
     )
     events = (await db.execute(query)).scalars().all()
-    severity_map = {DriftSeverity.COSMETIC: "cosmetic", DriftSeverity.FUNCTIONAL: "functional", DriftSeverity.SECURITY: "security"}
+    severity_map = {DriftSeverity.COSMETIC: "cosmetic", DriftSeverity.FUNCTIONAL: "functional", DriftSeverity.SECURITY: "security", DriftSeverity.CRITICAL: "critical", DriftSeverity.HIGH: "high", DriftSeverity.MEDIUM: "medium", DriftSeverity.LOW: "low"}
     return {e.resource_id: severity_map.get(e.severity, "in_sync") for e in events}
 
 
@@ -109,7 +109,7 @@ async def _get_violation_map(db: AsyncSession, resource_ids: list[UUID]) -> dict
         return {}
     query = (
         select(ComplianceFinding.resource_id, func.count(ComplianceFinding.id).label("count"))
-        .where(ComplianceFinding.resource_id.in_(resource_ids), ComplianceFinding.status == ComplianceStatus.FAIL)
+        .where(ComplianceFinding.resource_id.in_(resource_ids), ComplianceFinding.status == "FAIL")
         .group_by(ComplianceFinding.resource_id)
     )
     return {row.resource_id: row.count for row in (await db.execute(query)).all()}

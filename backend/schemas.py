@@ -221,6 +221,7 @@ class PolicyResponse(BaseSchema):
     enabled: bool
     version: int
     author: str | None
+    rego_content: str
     created_at: datetime
     updated_at: datetime
 

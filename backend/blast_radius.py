@@ -104,20 +104,31 @@ def _extract_changes(plan: dict) -> list[dict]:
 
 async def _call_gnn(graph: nx.DiGraph, plan: dict) -> list[dict]:
     try:
-        graph_hash = hashlib.sha256(str(sorted(graph.nodes())).encode()).hexdigest()[:16]
+        changes = _extract_changes(plan)
+        changed_resource_id = next(
+            (c["resource_id"] for c in changes if c.get("resource_id") and c["resource_id"] in graph),
+            None,
+        )
+        nodes_payload = [
+            {"id": n, "type": data.get("resource_type", "other"), "provider": data.get("provider", "aws"),
+             "region": data.get("region"), "attributes": data.get("attributes", {}),
+             "monthly_cost": data.get("monthly_cost"), "drift_frequency": data.get("drift_frequency", 0.0),
+             "compliance_score": data.get("compliance_score", 100.0), "label": data.get("name", n)}
+            for n, data in graph.nodes(data=True)
+        ]
+        edges_payload = [
+            {"source": u, "target": v, "edge_type": graph.edges[u, v].get("relationship", "explicit")}
+            for u, v in graph.edges()
+        ]
         async with httpx.AsyncClient(timeout=60.0) as client:
             response = await client.post(
                 f"{settings.gnn_inference_url}/predict",
-                json={
-                    "graph": {
-                        "nodes": [{"id": n, **graph.nodes[n]} for n in graph.nodes()],
-                        "edges": [{"source": u, "target": v, **graph.edges[u, v]} for u, v in graph.edges()],
-                    },
-                    "plan": plan,
-                },
+                json={"nodes": nodes_payload, "edges": edges_payload,
+                      "changed_resource_id": changed_resource_id, "threshold": 0.3},
             )
             if response.status_code == 200:
                 return response.json().get("affected_resources", [])
+            logger.warning(f"GNN service returned {response.status_code}: {response.text[:300]}")
     except Exception as e:
         logger.warning(f"GNN service unavailable: {e}")
     return _fallback_graph(graph, plan)

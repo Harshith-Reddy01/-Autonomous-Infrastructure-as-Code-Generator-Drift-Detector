@@ -51,7 +51,10 @@ async def compare_state_live(db: AsyncSession, incremental: bool = False) -> lis
 async def get_drift_summary(db: AsyncSession) -> dict[str, Any]:
     cutoff = datetime.utcnow() - timedelta(days=30)
     sev_q = select(DriftEvent.severity, func.count(DriftEvent.id)).where(DriftEvent.detected_at > cutoff).group_by(DriftEvent.severity)
-    by_severity = {row[0]: row[1] for row in (await db.execute(sev_q)).all()}
+    by_severity = {
+    (row[0].value if hasattr(row[0], "value") else str(row[0])): row[1]
+    for row in (await db.execute(sev_q)).all()
+    }
     prov_q = (
         select(Resource.provider, func.count(DriftEvent.id))
         .join(DriftEvent, DriftEvent.resource_id == Resource.id)

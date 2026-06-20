@@ -418,7 +418,7 @@ async def create_remediation_plan(
         explanation = ""
         try:
             llm = await generate_summary(json.dumps(plan_json), context="drift")
-            explanation = llm.summary
+            explanation = llm["summary"]
         except Exception as e:
             handle_llm_error(e, "create_remediation_plan")
 
@@ -527,6 +527,19 @@ async def list_policies(db: AsyncSession = Depends(get_db), _: User = Depends(re
         return [PolicyResponse.model_validate(p) for p in result.scalars().all()]
     except SQLAlchemyError as e:
         handle_db_error(e, "list_policies")
+
+
+@policy_router.get("/{policy_id}", response_model=PolicyResponse)
+async def get_policy(policy_id: UUID, db: AsyncSession = Depends(get_db), _: User = Depends(require_viewer)) -> PolicyResponse:
+    try:
+        policy = (await db.execute(select(Policy).where(Policy.id == policy_id))).scalar_one_or_none()
+        if not policy:
+            raise HTTPException(status_code=404, detail="Policy not found")
+        return PolicyResponse.model_validate(policy)
+    except HTTPException:
+        raise
+    except SQLAlchemyError as e:
+        handle_db_error(e, "get_policy")
 
 
 @policy_router.post("", response_model=PolicyResponse, status_code=201)
@@ -751,10 +764,10 @@ async def list_approvals(
     try:
         q = select(ApprovalRequest).order_by(ApprovalRequest.created_at.desc())
         if status:
-            q = q.where(ApprovalRequest.status == ApprovalStatus(status))
+            q = q.where(ApprovalRequest.status == ApprovalStatus(status.upper()))
         approvals = (await db.execute(q)).scalars().all()
         return [await get_approval_with_context(db, a.id) for a in approvals]
-    except SQLAlchemyError as e:
+    except (ValueError, SQLAlchemyError) as e:
         handle_db_error(e, "list_approvals")
 
 

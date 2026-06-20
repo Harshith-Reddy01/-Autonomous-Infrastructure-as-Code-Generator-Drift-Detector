@@ -52,7 +52,7 @@ async def review_approval(
     approval = (await db.execute(select(ApprovalRequest).where(ApprovalRequest.id == approval_id))).scalar_one_or_none()
     if not approval:
         raise ValueError(f"Approval {approval_id} not found")
-    approval.status = ApprovalStatus(decision)
+    approval.status = decision
     approval.reviewed_by = reviewer
     approval.review_comments = comments
     approval.decision_at = datetime.utcnow()
@@ -107,7 +107,7 @@ async def get_approval_with_context(
         "plan_id": approval.plan_id,
         "title": approval.title,
         "description": approval.description,
-        "status": approval.status.value if hasattr(approval.status, 'value') else str(approval.status),
+        "status": str(approval.status),
         "requested_by": approval.requested_by,
         "reviewed_by": approval.reviewed_by,
         "review_comments": approval.review_comments,
@@ -118,7 +118,7 @@ async def get_approval_with_context(
         "blast_radius": blast_radius,
         "cost_estimate": cost_estimate,
         "comments": [
-            {"id": str(c.id), "user": c.user, "comment": c.comment, "created_at": c.created_at.isoformat()}
+            {"id": str(c.id), "approval_id": str(c.approval_id), "user": c.user, "comment": c.comment, "created_at": c.created_at.isoformat()}
             for c in comments
         ],
     }

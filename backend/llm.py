@@ -23,7 +23,7 @@ async def call_llm(prompt: str, temperature: float = 0.3, max_tokens: int = 2000
 
 async def _call_ollama(prompt: str, temperature: float, max_tokens: int) -> str:
     try:
-        async with httpx.AsyncClient(timeout=120.0) as client:
+        async with httpx.AsyncClient(timeout=180.0) as client:
             response = await client.post(
                 f"{settings.ollama_url}/api/generate",
                 json={

@@ -206,7 +206,7 @@ class TrainingSampleGenerator:
         changed_node = nodes[changed_idx]
 
         # Compute ground truth: BFS downstream impact
-        affected = self._compute_cascade(adj, changed_idx, max_hops=5)
+        affected = self._compute_cascade(adj, changed_idx, max_hops=4)
 
         # Generate probabilities (decay with distance, modulated by type sensitivity)
         disruption_probs = []

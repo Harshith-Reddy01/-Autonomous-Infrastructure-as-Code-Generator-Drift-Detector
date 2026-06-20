@@ -1,3 +1,4 @@
+
 """
 GNN Inference Server - Standalone FastAPI service
 Port 8001, separate from main API for independent scaling.
@@ -237,7 +238,7 @@ def load_model():
                 for partition in partitions:
                     partition = partition.to(self.device)
                     with torch.no_grad():
-                        probs = self.model(partition).cpu().numpy()
+                        probs = torch.sigmoid(self.model(partition)).cpu().numpy()
                     for i, p in enumerate(probs):
                         if node_offset + i < data.num_nodes:
                             all_probs[node_offset + i] = p
@@ -344,7 +345,7 @@ async def predict(req: GraphRequest):
             "nodes": [n.model_dump() for n in req.nodes],
             "edges": edges_with_idx,
         }
-        data = live_graph_to_pyg(graph_dict, encoder)
+        data = live_graph_to_pyg(graph_dict, encoder, changed_resource_id=req.changed_resource_id)
 
         # Run inference
         results = predictor.predict(data, threshold=req.threshold)
@@ -393,3 +394,4 @@ async def predict_batch(graphs: list[GraphRequest]):
 if __name__ == "__main__":
     import uvicorn
     uvicorn.run(app, host="0.0.0.0", port=8001, log_level="info")
+ 

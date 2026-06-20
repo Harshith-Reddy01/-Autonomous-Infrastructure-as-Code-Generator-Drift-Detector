@@ -42,72 +42,74 @@ async def get_db():
 
 # Enums
 class CloudProvider(str, PyEnum):
-    AWS = "aws"
-    GCP = "gcp"
-    AZURE = "azure"
-    LOCALSTACK = "localstack"
+    AWS = "AWS"
+    GCP = "GCP"
+    AZURE = "AZURE"
+    LOCALSTACK = "LOCALSTACK"
 
 
 class ResourceType(str, PyEnum):
-    VPC = "vpc"
-    SUBNET = "subnet"
-    SECURITY_GROUP = "security_group"
-    IAM_ROLE = "iam_role"
-    IAM_POLICY = "iam_policy"
-    EC2_INSTANCE = "ec2_instance"
-    RDS_INSTANCE = "rds_instance"
-    S3_BUCKET = "s3_bucket"
-    LOAD_BALANCER = "load_balancer"
-    LAMBDA = "lambda"
-    EKS_CLUSTER = "eks_cluster"
-    GKE_CLUSTER = "gke_cluster"
-    AKS_CLUSTER = "aks_cluster"
-    VIRTUAL_NETWORK = "virtual_network"
-    NETWORK_SECURITY_GROUP = "network_security_group"
-    VM = "vm"
-    SQL_DATABASE = "sql_database"
-    STORAGE_ACCOUNT = "storage_account"
-    FIREWALL = "firewall"
-    COMPUTE_INSTANCE = "compute_instance"
-    SQL_INSTANCE = "sql_instance"
-    STORAGE_BUCKET = "storage_bucket"
-    SERVICE_ACCOUNT = "service_account"
-    CLOUD_FUNCTION = "cloud_function"
-    MANAGED_IDENTITY = "managed_identity"
-    FUNCTION_APP = "function_app"
-    KMS_KEY = "kms_key"
-    ROUTE_TABLE = "route_table"
-    INTERNET_GATEWAY = "internet_gateway"
-    NAT_GATEWAY = "nat_gateway"
-    OTHER = "other"
+    VPC = "VPC"
+    SUBNET = "SUBNET"
+    SECURITY_GROUP = "SECURITY_GROUP"
+    IAM_ROLE = "IAM_ROLE"
+    IAM_POLICY = "IAM_POLICY"
+    EC2_INSTANCE = "EC2_INSTANCE"
+    RDS_INSTANCE = "RDS_INSTANCE"
+    S3_BUCKET = "S3_BUCKET"
+    LOAD_BALANCER = "LOAD_BALANCER"
+    LAMBDA = "LAMBDA"
+    EKS_CLUSTER = "EKS_CLUSTER"
+    GKE_CLUSTER = "GKE_CLUSTER"
+    AKS_CLUSTER = "AKS_CLUSTER"
+    VIRTUAL_NETWORK = "VIRTUAL_NETWORK"
+    NETWORK_SECURITY_GROUP = "NETWORK_SECURITY_GROUP"
+    VM = "VM"
+    SQL_DATABASE = "SQL_DATABASE"
+    STORAGE_ACCOUNT = "STORAGE_ACCOUNT"
+    FIREWALL = "FIREWALL"
+    COMPUTE_INSTANCE = "COMPUTE_INSTANCE"
+    SQL_INSTANCE = "SQL_INSTANCE"
+    STORAGE_BUCKET = "STORAGE_BUCKET"
+    SERVICE_ACCOUNT = "SERVICE_ACCOUNT"
+    CLOUD_FUNCTION = "CLOUD_FUNCTION"
+    MANAGED_IDENTITY = "MANAGED_IDENTITY"
+    FUNCTION_APP = "FUNCTION_APP"
+    KMS_KEY = "KMS_KEY"
+    ROUTE_TABLE = "ROUTE_TABLE"
+    INTERNET_GATEWAY = "INTERNET_GATEWAY"
+    NAT_GATEWAY = "NAT_GATEWAY"
+    OTHER = "OTHER"
 
 
 class DriftSeverity(str, PyEnum):
-    COSMETIC = "cosmetic"
-    FUNCTIONAL = "functional"
-    SECURITY = "security"
+    COSMETIC = "COSMETIC"
+    FUNCTIONAL = "FUNCTIONAL"
+    SECURITY = "SECURITY"
+    CRITICAL = "CRITICAL"
+    HIGH = "HIGH"
+    MEDIUM = "MEDIUM"
+    LOW = "LOW"
 
 
 class ComplianceStatus(str, PyEnum):
-    PASS = "pass"
-    FAIL = "fail"
-    MANUAL = "manual_review"
-    NOT_APPLICABLE = "not_applicable"
+    PASS = "PASS"
+    FAIL = "FAIL"
+    ERROR = "ERROR"
+    UNKNOWN = "UNKNOWN"
 
 
 class ScanStatus(str, PyEnum):
-    PENDING = "pending"
-    RUNNING = "running"
-    COMPLETED = "completed"
-    FAILED = "failed"
+    PENDING = "PENDING"
+    RUNNING = "RUNNING"
+    COMPLETED = "COMPLETED"
+    FAILED = "FAILED"
 
 
 class ApprovalStatus(str, PyEnum):
-    PENDING = "pending"
-    APPROVED = "approved"
-    REJECTED = "rejected"
-    CHANGES_REQUESTED = "changes_requested"
-
+    PENDING = "PENDING"
+    APPROVED = "APPROVED"
+    REJECTED = "REJECTED"
 
 # Models
 class User(Base):
@@ -137,7 +139,7 @@ class AuditLog(Base):
 class CloudAccount(Base):
     __tablename__ = "cloud_accounts"
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    provider: Mapped[CloudProvider] = mapped_column(Enum(CloudProvider), index=True)
+    provider: Mapped[str] = mapped_column(String(50), index=True)
     account_id: Mapped[str] = mapped_column(String(255), index=True)
     alias: Mapped[str | None] = mapped_column(String(255), nullable=True)
     role_arn: Mapped[str | None] = mapped_column(String(500), nullable=True)
@@ -152,8 +154,8 @@ class Scan(Base):
     __tablename__ = "scans"
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     cloud_account_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("cloud_accounts.id"), index=True)
-    provider: Mapped[CloudProvider] = mapped_column(Enum(CloudProvider), index=True)
-    status: Mapped[ScanStatus] = mapped_column(Enum(ScanStatus), default=ScanStatus.PENDING, index=True)
+    provider: Mapped[str] = mapped_column(String(50), index=True)
+    status: Mapped[str] = mapped_column(String(50), default="PENDING", index=True)
     scan_type: Mapped[str] = mapped_column(String(50), default="full")
     regions: Mapped[list[str]] = mapped_column(JSONB, default=list)
     resource_count: Mapped[int] = mapped_column(Integer, default=0)
@@ -171,8 +173,8 @@ class Resource(Base):
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     scan_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("scans.id"), index=True)
     cloud_account_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("cloud_accounts.id"), index=True)
-    provider: Mapped[CloudProvider] = mapped_column(Enum(CloudProvider), index=True)
-    resource_type: Mapped[ResourceType] = mapped_column(Enum(ResourceType), index=True)
+    provider: Mapped[str] = mapped_column(String(50), index=True)
+    resource_type: Mapped[str] = mapped_column(String(100), index=True)
     external_id: Mapped[str] = mapped_column(String(500), index=True)
     name: Mapped[str] = mapped_column(String(500), index=True)
     region: Mapped[str | None] = mapped_column(String(100), index=True, nullable=True)
@@ -223,7 +225,7 @@ class DriftEvent(Base):
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     resource_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("resources.id"), index=True)
     scan_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("scans.id"), index=True)
-    severity: Mapped[DriftSeverity] = mapped_column(Enum(DriftSeverity), index=True)
+    severity: Mapped[str] = mapped_column(String(50), index=True)
     attribute_name: Mapped[str] = mapped_column(String(255))
     declared_value: Mapped[Any] = mapped_column(JSONB)
     actual_value: Mapped[Any] = mapped_column(JSONB)
@@ -239,12 +241,12 @@ class ComplianceScan(Base):
     __tablename__ = "compliance_scans"
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     cloud_account_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("cloud_accounts.id"), index=True)
-    provider: Mapped[CloudProvider] = mapped_column(Enum(CloudProvider), index=True)
+    provider: Mapped[str] = mapped_column(String(50), index=True)
     framework: Mapped[str] = mapped_column(String(100), index=True)
-    status: Mapped[ScanStatus] = mapped_column(Enum(ScanStatus), default=ScanStatus.PENDING)
+    status: Mapped[str] = mapped_column(String(50), default="PENDING")
     pass_count: Mapped[int] = mapped_column(Integer, default=0)
     fail_count: Mapped[int] = mapped_column(Integer, default=0)
-    manual_count: Mapped[int] = mapped_column(Integer, default=0)
+    manual_count: Mapped[int] = mapped_column(Integer, default=0)    
     score: Mapped[float] = mapped_column(Float, default=0.0)
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
@@ -258,7 +260,7 @@ class ComplianceFinding(Base):
     control_id: Mapped[str] = mapped_column(String(50), index=True)
     control_title: Mapped[str] = mapped_column(String(500))
     severity: Mapped[str] = mapped_column(String(50))
-    status: Mapped[ComplianceStatus] = mapped_column(Enum(ComplianceStatus), index=True)
+    status: Mapped[str] = mapped_column(String(50), index=True)
     resource_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("resources.id"), nullable=True)
     evidence: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
     remediation_guidance: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -270,7 +272,7 @@ class Policy(Base):
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     name: Mapped[str] = mapped_column(String(255), unique=True, index=True)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
-    provider: Mapped[CloudProvider | None] = mapped_column(Enum(CloudProvider), nullable=True)
+    provider: Mapped[str | None] = mapped_column(String(50), nullable=True)
     severity: Mapped[str] = mapped_column(String(50), default="medium")
     rego_content: Mapped[str] = mapped_column(Text)
     enabled: Mapped[bool] = mapped_column(Boolean, default=True)
@@ -317,7 +319,7 @@ class ApprovalRequest(Base):
     blast_radius_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("blast_radius_results.id"), nullable=True)
     cost_estimate_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("cost_estimates.id"), nullable=True)
     llm_summary: Mapped[str | None] = mapped_column(Text, nullable=True)
-    status: Mapped[ApprovalStatus] = mapped_column(Enum(ApprovalStatus), default=ApprovalStatus.PENDING, index=True)
+    status: Mapped[str] = mapped_column(String(50), default="PENDING", index=True)
     requested_by: Mapped[str] = mapped_column(String(255))
     reviewed_by: Mapped[str | None] = mapped_column(String(255), nullable=True)
     review_comments: Mapped[str | None] = mapped_column(Text, nullable=True)

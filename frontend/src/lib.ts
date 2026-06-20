@@ -188,6 +188,7 @@ export interface Policy {
   enabled: boolean;
   version: number;
   author: string | null;
+  rego_content: string;
   created_at: string;
   updated_at: string;
 }
@@ -363,7 +364,7 @@ class ApiClient {
   constructor(baseURL: string) {
     this.client = axios.create({
       baseURL,
-      timeout: 30000,
+      timeout: 180000,
       headers: { "Content-Type": "application/json" },
     });
 
@@ -577,6 +578,7 @@ export const complianceApi = {
 // Policies
 export const policyApi = {
   list: () => api.get<Policy[]>("/api/v1/policies"),
+  get: (id: string) => api.get<Policy>(`/api/v1/policies/${id}`),
   create: (data: { name: string; description?: string; provider?: string; severity?: string; rego_content: string }) =>
     api.post<Policy>("/api/v1/policies", data),
   update: (id: string, data: Partial<{ description: string; severity: string; rego_content: string; enabled: boolean }>) =>

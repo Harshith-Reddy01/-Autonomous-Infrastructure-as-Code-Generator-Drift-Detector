@@ -117,7 +117,7 @@ Use these resource types for {provider}:
 {_resource_types_for_provider(provider)}
 
 Keep the spec realistic and minimal. Include only resources explicitly mentioned."""
-    raw = await call_llm(prompt, temperature=0.2, max_tokens=2000)
+    raw = await call_llm(prompt, temperature=0.2, max_tokens=600)
     parsed = _try_parse_json(raw)
     if "resources" in parsed:
         return _normalize_spec(parsed, provider)
