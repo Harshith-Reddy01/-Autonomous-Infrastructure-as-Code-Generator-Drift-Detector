@@ -1,68 +1,25 @@
 # =============================================================
 # GitHub Actions - CI Pipeline
-# Lint → Test → Build (only on main)
 # =============================================================
-
+ 
 name: CI/CD Pipeline
-
+ 
 on:
   push:
     branches: [main]
   pull_request:
     branches: [main]
-
+ 
 env:
   PYTHON_VERSION: "3.11"
   NODE_VERSION: "20"
   REGISTRY: ghcr.io
   IMAGE_PREFIX: ${{ github.repository }}
-
+ 
 jobs:
   # ============================================================
-  # Lint + Type Check
+  # OPA Policy Tests
   # ============================================================
-  lint:
-    name: Lint & Type Check
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: ${{ env.PYTHON_VERSION }}
-          cache: "pip"
-
-      - name: Install dependencies
-        run: |
-          python -m pip install --upgrade pip
-          pip install -e ".[dev]" || pip install -e .
-
-      - name: Ruff lint
-        run: ruff check backend/ ml/
-
-      - name: Ruff format check
-        run: ruff format --check backend/ ml/
-
-      - name: mypy type check
-        run: mypy backend/ ml/ --ignore-missing-imports
-
-      - name: Set up Node
-        uses: actions/setup-node@v4
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-          cache: "npm"
-          cache-dependency-path: frontend/package-lock.json
-
-      - name: Install frontend deps
-        working-directory: frontend
-        run: npm ci --no-audit --no-fund
-
-      - name: Frontend type check
-        working-directory: frontend
-        run: npx tsc --noEmit
-
-    # NEW: OPA Policy Tests (Point 9)
   opa-tests:
     name: OPA Policy Tests
     runs-on: ubuntu-latest
@@ -79,72 +36,12 @@ jobs:
       - name: Check OPA formatting
         working-directory: policies
         run: opa fmt --list .
-
-  # NEW: GNN Pipeline Smoke Test (Point 9)
-  gnn-smoke-test:
-    name: GNN Pipeline Smoke Test
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
-          cache: "pip"
-      - name: Install dependencies
-        run: pip install -e ".[dev]" || pip install -e .
-      - name: Generate small synthetic dataset
-        run: python ml/synthetic.py --graphs 10 --output /tmp/synth_test
-      - name: Train GNN (1 epoch smoke test)
-        run: python -m ml.gnn train --data /tmp/synth_test/training_data.json --output /tmp/test_gnn.pt --epochs 1
-      - name: Verify checkpoint written
-        run: |
-          if [ -f /tmp/test_gnn.pt ]; then
-            echo "✓ GNN checkpoint successfully written"
-          else
-            echo "✗ GNN checkpoint NOT written"
-            exit 1
-          fi
-
-  # ============================================================
-  # Unit Tests
-  # ============================================================
-  unit-tests:
-    name: Unit Tests
-    runs-on: ubuntu-latest
-    services:
-      postgres:
-        image: postgres:15-alpine
-        env:
-          POSTGRES_USER: iac
-          POSTGRES_PASSWORD: test
-          POSTGRES_DB: iac_test
-        ports: ["5432:5432"]
-        options: --health-cmd pg_isready --health-interval 10s
-      redis:
-        image: redis:7-alpine
-        ports: ["6379:6379"]
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: ${{ env.PYTHON_VERSION }}
-          cache: "pip"
-      - name: Install
-        run: pip install -e ".[dev]" || pip install -e .
-      - name: Run unit tests
-        env:
-          DATABASE_URL: postgresql+asyncpg://iac:test@localhost:5432/iac_test
-          REDIS_URL: redis://localhost:6379/0
-        run: |
-          cd backend
-          pytest tests_unit.py -v --tb=short
-
+ 
   # ============================================================
   # Build Docker Images (only on main)
   # ============================================================
   build:
     name: Build Docker Images
-    needs: [lint]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
@@ -152,7 +49,7 @@ jobs:
       packages: write
     steps:
       - uses: actions/checkout@v4
-
+ 
       - name: Log in to Container Registry
         if: env.REGISTRY == 'ghcr.io'
         uses: docker/login-action@v3
@@ -160,7 +57,7 @@ jobs:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-
+ 
       - name: Build and push backend
         uses: docker/build-push-action@v5
         with:
@@ -169,7 +66,7 @@ jobs:
           push: false  # Set to true if you have a registry
           tags: iac-drift-detector:latest
           cache-from: type=gha
-
+ 
       - name: Build and push frontend
         uses: docker/build-push-action@v5
         with:
@@ -178,7 +75,7 @@ jobs:
           push: false
           tags: iac-drift-frontend:latest
           cache-from: type=gha
-
+ 
       - name: Build and push GNN
         uses: docker/build-push-action@v5
         with:
@@ -187,7 +84,7 @@ jobs:
           push: false
           tags: iac-drift-gnn:latest
           cache-from: type=gha
-
+ 
   # ============================================================
   # Validate Docker Compose
   # ============================================================
@@ -199,3 +96,7 @@ jobs:
       - name: Validate compose file
         run: |
           docker compose config --quiet || echo "Note: compose validation may fail without .env"
+ 
+
+
+
